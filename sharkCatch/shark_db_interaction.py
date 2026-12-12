@@ -87,7 +87,7 @@ async def get_shark_names_caught(twitch_id: int) -> set[str]:
             return names
 
 
-async def get_feed_info(twitch_id: int) -> tuple[str | None, int] | None:
+async def get_feed_info(twitch_id: int) -> tuple[int, int] | None:
     async with aiosqlite.connect(shark_file_path) as conn:
         async with conn.execute(
             "SELECT last_fed, fed_streak FROM dex WHERE twitch_id=? ORDER BY id DESC limit 1", (twitch_id,)
@@ -97,19 +97,17 @@ async def get_feed_info(twitch_id: int) -> tuple[str | None, int] | None:
                 return None
             last_fed = result[0]
             fed_streak = result[1]
-            return last_fed, fed_streak
+            return int(last_fed), fed_streak
 
 
-async def set_feed_info(twitch_id: int, last_fed: datetime, fed_streak: int) -> bool:
+async def set_feed_info(twitch_id: int, last_fed: int, fed_streak: int) -> bool:
     async with aiosqlite.connect(shark_file_path) as conn:
         async with conn.execute("SELECT id FROM dex WHERE twitch_id=? ORDER BY id DESC limit 1", (twitch_id,)) as cur:
             result = await cur.fetchone()
             if result is None:
                 return False
             row_id = result[0]
-            await conn.execute(
-                "UPDATE dex SET last_fed=?, fed_streak=? WHERE id=?", (last_fed.strftime(r"%Y-%m-%d"), fed_streak, row_id)
-            )
+            await conn.execute("UPDATE dex SET last_fed=?, fed_streak=? WHERE id=?", (str(last_fed), fed_streak, row_id))
             await conn.commit()
             return True
 
@@ -252,3 +250,32 @@ async def reward_coins(twitch_id: int, rarity: str, shark_name: str) -> int:
                     await add_coins(twitch_id, 50)
                     retVal = 50
     return retVal
+
+
+async def add_to_stream_count():
+    async with aiosqlite.connect(Path("databases") / "stream count.db") as conn:
+        await conn.execute("UPDATE stream SET num=num+1")
+        await conn.commit()
+
+
+async def get_stream_count():
+    async with aiosqlite.connect(Path("databases") / "stream count.db") as conn:
+        cur = await conn.execute("SELECT num FROM stream")
+        result = await cur.fetchone()
+        if result is None:
+            raise ValueError("Could not find num in the database")
+        return int(result[0])
+
+
+async def make_table():
+    async with aiosqlite.connect(Path("databases") / "stream count.db") as conn:
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS stream
+            (
+                id INTEGER PRIMARY KEY,
+                num INTEGER DEFAULT 0
+            )
+            """
+        )
+        await conn.commit()
