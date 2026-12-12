@@ -1,6 +1,5 @@
 # This is where all the catching logic lives
 from asyncio import run  # noqa
-from datetime import datetime
 from random import choice, randint
 from typing import Literal
 from pathlib import Path
@@ -15,6 +14,7 @@ from sharkCatch.shark_db_interaction import (
     get_shark_names_caught,
     get_shark_names_rarity,
     set_feed_info,
+    get_stream_count,
 )
 
 DEBUG = True
@@ -107,22 +107,18 @@ async def get_missing_shark_names(twitch_id: int) -> set[str]:
     return sharks_not_caught
 
 
-async def compute_mood(last_fed: str | None, streak: int) -> Literal["hungry", "neutral", "curious", "excited", "happy"]:
+async def compute_mood(last_fed: int, streak: int) -> Literal["hungry", "neutral", "curious", "excited", "happy"]:
     """
     Rules:
         - if last fed >= 2 days ago => hungry
         - if fed today and streak is greater than 2 then happy
         - else it's neutral
     """
-    today = datetime.now().date()
+    today = await get_stream_count()
     if not last_fed:
         return "neutral"
-    try:
-        last_date = datetime.strptime(last_fed, r"%Y-%m-%d").date()
-    except Exception:
-        return "neutral"
 
-    diff = (today - last_date).days
+    diff = today - last_fed
     if diff >= 2:
         return "hungry"
     if diff == 0:
@@ -146,9 +142,9 @@ async def feed_sharks(
         last_fed, fed_streak = info
         try:
             if last_fed:
-                today = datetime.now().date()
-                last_fed = datetime.strptime(last_fed, r"%Y-%m-%d").date()
-                delta = (today - last_fed).days
+                today = await get_stream_count()
+                last_fed = last_fed
+                delta = today - last_fed
             else:
                 delta = 9999
         except Exception:
@@ -160,7 +156,7 @@ async def feed_sharks(
             if isinstance(last_fed, str):
                 mood_now = await compute_mood(last_fed, fed_streak)
             else:
-                mood_now = await compute_mood(last_fed.strftime(r"%Y-%m-%d"), fed_streak)
+                mood_now = await compute_mood(last_fed, fed_streak)
             early_message = True
             return mood_now, early_message, None
 
@@ -169,12 +165,7 @@ async def feed_sharks(
         else:
             fed_streak = 1
 
-        if isinstance(last_fed, datetime):
-            fed = await set_feed_info(twitch_id, last_fed, fed_streak)
-        elif isinstance(last_fed, str):
-            fed = await set_feed_info(twitch_id, datetime.strptime(last_fed, r"%Y-%m-%d"), fed_streak)
-        else:
-            fed = await set_feed_info(twitch_id, datetime.now(), 1)
+        fed = await set_feed_info(twitch_id, last_fed, fed_streak)
 
         if not fed:
             return None, False, None
