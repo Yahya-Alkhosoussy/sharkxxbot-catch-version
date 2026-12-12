@@ -9,13 +9,23 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from twitchAPI.chat import Chat, ChatCommand, ChatMessage, EventData
+from twitchAPI.eventsub.websocket import EventSubWebsocket
 from twitchAPI.oauth import UserAuthenticationStorageHelper
+from twitchAPI.object.eventsub import StreamOnlineEvent
 from twitchAPI.twitch import Twitch
 from twitchAPI.type import AuthScope, ChatEvent
 
 from fishing.fishing import Fishing
 from sharkCatch.shark_catch import choose_shark_for_catch, compute_mood, feed_sharks, get_missing_shark_names, get_sharkpct
-from sharkCatch.shark_db_interaction import catch_shark, get_feed_info, get_shark_fact, is_daily_catch_done, reward_coins
+from sharkCatch.shark_db_interaction import (
+    add_to_stream_count,
+    catch_shark,
+    get_feed_info,
+    get_shark_fact,
+    is_daily_catch_done,
+    make_table,
+    reward_coins,
+)
 from utils.core import get_full_path
 
 load_dotenv()
@@ -50,8 +60,11 @@ class SharkXXCatchBot:
         self.twitch: Twitch | None = None
         self.chat: Chat | None = None
         self.Fishing: Fishing | None = None
+        self.eventsub: EventSubWebsocket | None = None
 
     async def setup(self):
+        await make_table()
+
         if not Path("tokens").exists():
             Path("tokens").mkdir()
 
@@ -60,8 +73,11 @@ class SharkXXCatchBot:
         auth = UserAuthenticationStorageHelper(self.twitch, self.user_scope, Path("tokens/bot.json"))
         await auth.bind()
 
+        self.eventsub = EventSubWebsocket(self.twitch)
+
         self.chat = await Chat(self.twitch)
         self.Fishing = Fishing(self.chat)  # after Chat is initialised so it is cleanly made
+        self.eventsub.start()
 
     async def on_message(self, msg: ChatMessage):
         assert msg.room
@@ -154,7 +170,7 @@ class SharkXXCatchBot:
         mood = await compute_mood(last_fed, streak)
         face = EMOJI_MOOD[mood]
         when = "never" if not last_fed else last_fed
-        delta = (datetime.now().date() - datetime.strptime(last_fed, r"%Y-%m-%d").date()).days if last_fed else 99999
+        delta = last_fed
         if delta >= 2:
             tail = f" (last fed {delta} days ago!)"
         elif delta == 1:
@@ -218,12 +234,17 @@ class SharkXXCatchBot:
         self.chat.stop()
         await self.twitch.close()
 
+    async def on_live(self, event: StreamOnlineEvent):
+        # process stream live and count it
+        await add_to_stream_count()
+
     async def run(self):
         await self.setup()
         # Making sure everything was set up properly
         assert self.chat, "chat is still None"
         assert self.twitch, "twitch is still None"
         assert self.Fishing, "Fishing is still None"
+        assert self.eventsub, "Eventsub is still None"
 
         # listen to when the bot is done starting up and ready to join channels
         self.chat.register_event(ChatEvent.READY, self.on_ready)
@@ -249,6 +270,8 @@ class SharkXXCatchBot:
 
         # we are done with our setup, lets start this bot up!
         self.chat.start()
+
+        await self.eventsub.listen_stream_online("1191017090", self.on_live)
 
         # lets run till we press enter in the console
         try:
